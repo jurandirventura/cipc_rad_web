@@ -446,24 +446,58 @@ async function loadRios() {
 
 
 // ---------------------
-async function init(){
+// async function init(){
 
-let produtos = await (await fetch("/api/produtos")).json()
+// let produtos = await (await fetch("/api/produtos")).json()
 
-let p = document.getElementById("produto")
+// let p = document.getElementById("produto")
 
-produtos.forEach(x=>{
-    let o=document.createElement("option")
-    o.value=x
-    o.text=x
-    p.add(o)
-})
+// produtos.forEach(x=>{
+//     let o=document.createElement("option")
+//     o.value=x
+//     o.text=x
+//     p.add(o)
+// })
 
-loadAnos()
+// loadAnos()
 
-// NOVO
-loadCetesbStations()
+// // NOVO
+// loadCetesbStations()
+// }
+
+async function init() {
+
+    const produtos = await (
+        await fetch("/api/produtos")
+    ).json();
+
+    const select = document.getElementById("produto");
+
+    const nomes = {
+        "BAM_WIND_SPEED": "BAM - Velocidade do vento",
+        "BAM_WIND_DIRECTION": "BAM - Direção do vento",
+        "BAM_WIND_U": "BAM - Componente U",
+        "BAM_WIND_V": "BAM - Componente V"
+    };
+
+    produtos.forEach(x => {
+
+        const option = document.createElement("option");
+
+        option.value = x;
+        option.text = nomes[x] || x;
+
+        select.add(option);
+    });
+
+    atualizarSeletorNivel();
+
+    await loadAnos();
+
+    loadCetesbStations();
 }
+
+
 
 //----------------------
 
@@ -813,20 +847,61 @@ const tooltipHtml =
 
 // ---------------------
 
+// async function loadAnos() {
+
+//     const produto = document.getElementById("produto").value;
+
+//     const selectAno = document.getElementById("ano");
+
+//     selectAno.innerHTML = "";
+
+//     if (!produto) {
+//         return;
+//     }
+
+//     const anos = await (
+//         await fetch(`/api/anos/${produto}`)
+//     ).json();
+
+//     anos.forEach(ano => {
+
+//         const option = document.createElement("option");
+
+//         option.value = ano;
+//         option.text = ano;
+
+//         selectAno.add(option);
+
+//     });
+
+//     if (anos.length > 0) {
+
+//         await loadDatas();
+
+//     }
+// }
+
 async function loadAnos() {
 
-    const produto = document.getElementById("produto").value;
+    const produto =
+        document.getElementById("produto").value;
 
-    const selectAno = document.getElementById("ano");
+    const selectAno =
+        document.getElementById("ano");
 
     selectAno.innerHTML = "";
 
-    if (!produto) {
-        return;
-    }
+    document.getElementById("data").innerHTML = "";
+    document.getElementById("hora").innerHTML = "";
+
+    document.getElementById("horaContainer").style.display = "none";
+
+    atualizarSeletorNivel();
+
+    if (!produto) return;
 
     const anos = await (
-        await fetch(`/api/anos/${produto}`)
+        await fetch(`/api/anos/${encodeURIComponent(produto)}`)
     ).json();
 
     anos.forEach(ano => {
@@ -837,34 +912,73 @@ async function loadAnos() {
         option.text = ano;
 
         selectAno.add(option);
-
     });
 
     if (anos.length > 0) {
-
         await loadDatas();
-
     }
 }
 
-
 // ---------------------
+
+// async function loadDatas() {
+
+//     const produto = document.getElementById("produto").value;
+//     const ano = document.getElementById("ano").value;
+
+//     const selectData = document.getElementById("data");
+
+//     selectData.innerHTML = "";
+
+//     if (!produto || !ano) {
+//         return;
+//     }
+
+//     const datas = await (
+//         await fetch(`/api/datas/${produto}/${ano}`)
+//     ).json();
+
+//     datas.forEach(data => {
+
+//         const option = document.createElement("option");
+
+//         option.value = data;
+//         option.text = formatarData(data);
+
+//         selectData.add(option);
+
+//     });
+
+//     if (datas.length > 0) {
+
+//         await loadHoras();
+
+//     }
+// }
+
 
 async function loadDatas() {
 
-    const produto = document.getElementById("produto").value;
-    const ano = document.getElementById("ano").value;
+    const produto =
+        document.getElementById("produto").value;
 
-    const selectData = document.getElementById("data");
+    const ano =
+        document.getElementById("ano").value;
+
+    const selectData =
+        document.getElementById("data");
 
     selectData.innerHTML = "";
 
-    if (!produto || !ano) {
-        return;
-    }
+    document.getElementById("hora").innerHTML = "";
+    document.getElementById("horaContainer").style.display = "none";
+
+    if (!produto || !ano) return;
 
     const datas = await (
-        await fetch(`/api/datas/${produto}/${ano}`)
+        await fetch(
+            `/api/datas/${encodeURIComponent(produto)}/${encodeURIComponent(ano)}`
+        )
     ).json();
 
     datas.forEach(data => {
@@ -875,25 +989,76 @@ async function loadDatas() {
         option.text = formatarData(data);
 
         selectData.add(option);
-
     });
 
     if (datas.length > 0) {
-
         await loadHoras();
-
     }
 }
-
 
 // ---------------------
 
 
+// async function loadHoras() {
+
+//     const produto = document.getElementById("produto").value;
+//     const ano = document.getElementById("ano").value;
+//     const data = document.getElementById("data").value;
+
+//     const horaContainer =
+//         document.getElementById("horaContainer");
+
+//     const selectHora =
+//         document.getElementById("hora");
+
+//     selectHora.innerHTML = "";
+
+//     horaContainer.style.display = "none";
+
+//     if (!produto || !ano || !data) {
+//         return;
+//     }
+
+//     const horas = await (
+//         await fetch(
+//             `/api/horas/${produto}/${ano}/${data}`
+//         )
+//     ).json();
+
+//     /*
+//      * Se existem horários, mostra o campo.
+//      */
+
+//     if (horas.length > 0) {
+
+//         horaContainer.style.display = "block";
+
+//         horas.forEach(hora => {
+
+//             const option =
+//                 document.createElement("option");
+
+//             option.value = hora;
+//             option.text = hora;
+
+//             selectHora.add(option);
+
+//         });
+
+//     }
+// }
+
+
 async function loadHoras() {
 
-    const produto = document.getElementById("produto").value;
-    const ano = document.getElementById("ano").value;
-    const data = document.getElementById("data").value;
+    const produto =
+        document.getElementById("produto").value;
+
+    const ano =
+        document.getElementById("ano").value;
+
+    const data =
+        document.getElementById("data").value;
 
     const horaContainer =
         document.getElementById("horaContainer");
@@ -902,22 +1067,23 @@ async function loadHoras() {
         document.getElementById("hora");
 
     selectHora.innerHTML = "";
-
     horaContainer.style.display = "none";
 
-    if (!produto || !ano || !data) {
-        return;
+    if (!produto || !ano || !data) return;
+
+    let url =
+        `/api/horas/${encodeURIComponent(produto)}/${ano}/${data}`;
+
+    if (isBamProduct(produto)) {
+
+        const nivel = getNivelSelecionado();
+
+        url += `?nivel=${encodeURIComponent(nivel)}`;
     }
 
     const horas = await (
-        await fetch(
-            `/api/horas/${produto}/${ano}/${data}`
-        )
+        await fetch(url)
     ).json();
-
-    /*
-     * Se existem horários, mostra o campo.
-     */
 
     if (horas.length > 0) {
 
@@ -925,18 +1091,52 @@ async function loadHoras() {
 
         horas.forEach(hora => {
 
-            const option =
-                document.createElement("option");
+            const option = document.createElement("option");
 
             option.value = hora;
             option.text = hora;
 
             selectHora.add(option);
-
         });
-
     }
 }
+
+
+// ---------------------
+function isBamProduct(produto) {
+
+    return [
+        "BAM_WIND_SPEED",
+        "BAM_WIND_DIRECTION",
+        "BAM_WIND_U",
+        "BAM_WIND_V"
+    ].includes(produto);
+}
+
+// ---------------------
+function atualizarSeletorNivel() {
+
+    const produto =
+        document.getElementById("produto").value;
+
+    const container =
+        document.getElementById("nivelContainer");
+
+    if (!container) return;
+
+    container.style.display =
+        isBamProduct(produto) ? "block" : "none";
+}
+
+// ---------------------
+function getNivelSelecionado() {
+
+    const select =
+        document.getElementById("nivel");
+
+    return select ? select.value : "";
+}
+
 
 
 // ---------------------
@@ -1119,190 +1319,355 @@ function getSeriesColor(name){
 
 // ---------------------
 
-async function getGeoTiff(produto, data, hora = "") {
+// async function getGeoTiff(produto, data, hora = "") {
 
-    // =====================================================
-    // CACHE
-    // =====================================================
+//     // =====================================================
+//     // CACHE
+//     // =====================================================
 
-    let key = produto + "_" + data;
+//     let key = produto + "_" + data;
 
-    if (produto === "goes_aod" && hora) {
+//     if (produto === "goes_aod" && hora) {
 
-        key += "_" + hora.replace(/:/g, "");
+//         key += "_" + hora.replace(/:/g, "");
+//     }
+
+//     if (geotiffCache[key]) {
+
+//         return geotiffCache[key];
+//     }
+
+//     // =====================================================
+//     // ANO
+//     // =====================================================
+
+//     let ano = data.substring(0, 4);
+
+//     // =====================================================
+//     // URL
+//     // =====================================================
+
+//     let url;
+
+//     if (produto === "goes_aod" && hora) {
+
+//         url =
+//             "/geotiff/" +
+//             produto +
+//             "/" +
+//             ano +
+//             "/" +
+//             data +
+//             "/" +
+//             hora;
+
+//     } else {
+
+//         url =
+//             "/geotiff/" +
+//             produto +
+//             "/" +
+//             ano +
+//             "/" +
+//             data;
+//     }
+
+//     console.log("GeoTIFF URL:", url);
+
+//     // =====================================================
+//     // DOWNLOAD
+//     // =====================================================
+
+//     let response = await fetch(url);
+
+//     if (!response.ok) {
+
+//         throw new Error(
+//             "Erro ao carregar GeoTIFF: " +
+//             response.status +
+//             " - " +
+//             url
+//         );
+//     }
+
+//     let arrayBuffer =
+//         await response.arrayBuffer();
+
+//     let georaster =
+//         await parseGeoraster(arrayBuffer);
+
+//     // =====================================================
+//     // CACHE
+//     // =====================================================
+
+//     geotiffCache[key] = georaster;
+
+//     return georaster;
+// }
+
+
+async function getGeoTiff(produto, data, hora = "", nivel = "") {
+
+    const ano = data.substring(0, 4);
+
+    let key = `${produto}_${data}`;
+
+    if (hora) {
+        key += `_${hora.replace(/:/g, "")}`;
+    }
+
+    if (isBamProduct(produto)) {
+        key += `_${nivel}`;
     }
 
     if (geotiffCache[key]) {
-
         return geotiffCache[key];
     }
 
-    // =====================================================
-    // ANO
-    // =====================================================
-
-    let ano = data.substring(0, 4);
-
-    // =====================================================
-    // URL
-    // =====================================================
-
     let url;
 
-    if (produto === "goes_aod" && hora) {
+    if (isBamProduct(produto)) {
+
+        if (!hora || !nivel) {
+            throw new Error(
+                "Para carregar o BAM, selecione horário e nível atmosférico."
+            );
+        }
 
         url =
-            "/geotiff/" +
-            produto +
-            "/" +
-            ano +
-            "/" +
-            data +
-            "/" +
-            hora;
+            `/geotiff/${produto}/${ano}/${data}/${hora}` +
+            `?nivel=${encodeURIComponent(nivel)}`;
+
+    } else if (produto === "goes_aod" && hora) {
+
+        url =
+            `/geotiff/${produto}/${ano}/${data}/${hora}`;
 
     } else {
 
         url =
-            "/geotiff/" +
-            produto +
-            "/" +
-            ano +
-            "/" +
-            data;
+            `/geotiff/${produto}/${ano}/${data}`;
     }
 
     console.log("GeoTIFF URL:", url);
 
-    // =====================================================
-    // DOWNLOAD
-    // =====================================================
-
-    let response = await fetch(url);
+    const response = await fetch(url);
 
     if (!response.ok) {
 
+        const mensagem = await response.text();
+
         throw new Error(
-            "Erro ao carregar GeoTIFF: " +
-            response.status +
-            " - " +
-            url
+            `Erro ao carregar GeoTIFF (${response.status}): ${mensagem}`
         );
     }
 
-    let arrayBuffer =
-        await response.arrayBuffer();
+    const arrayBuffer = await response.arrayBuffer();
 
-    let georaster =
-        await parseGeoraster(arrayBuffer);
-
-    // =====================================================
-    // CACHE
-    // =====================================================
+    const georaster = await parseGeoraster(arrayBuffer);
 
     geotiffCache[key] = georaster;
 
     return georaster;
 }
 
+
 // ---------------------
+
+// async function addLayer() {
+
+//     const produto =
+//         document.getElementById("produto").value;
+
+//     const data =
+//         document.getElementById("data").value;
+
+//     let hora = "";
+
+//     // =====================================================
+//     // GOES-AOD possui horário
+//     // =====================================================
+
+//     if (produto === "goes_aod") {
+
+//         hora =
+//             document.getElementById("hora").value;
+
+//         if (!hora) {
+
+//             alert(
+//                 "Selecione o horário do GOES-AOD."
+//             );
+
+//             return;
+//         }
+//     }
+
+//     // =====================================================
+//     // Nome da camada
+//     // =====================================================
+
+//     let nome =
+//         produto + " " + data;
+
+//     if (hora) {
+
+//         nome += " " + hora;
+//     }
+
+//     // =====================================================
+//     // Verificar duplicidade
+//     // =====================================================
+
+//     if (layers.find(l => l.nome === nome)) {
+
+//         alert("Camada já carregada");
+
+//         return;
+//     }
+
+//     // =====================================================
+//     // Colormap
+//     // =====================================================
+
+//     let cmap =
+//         await loadColormap(produto);
+
+//     // =====================================================
+//     // GeoTIFF
+//     // =====================================================
+
+//     let georaster =
+//         await getGeoTiff(
+//             produto,
+//             data,
+//             hora
+//         );
+
+//     // =====================================================
+//     // Criar camada
+//     // =====================================================
+
+//     let layer =
+//         createRasterLayer(
+//             georaster,
+//             cmap
+//         );
+
+//     layer.nome = nome;
+//     layer.cmap = cmap;
+
+//     layer.addTo(map);
+
+//     layers.push(layer);
+
+//     // =====================================================
+//     // Legenda
+//     // =====================================================
+
+//     createLegend(
+//         cmap,
+//         nome,
+//         layer
+//     );
+// }
+
 
 async function addLayer() {
 
-    const produto =
-        document.getElementById("produto").value;
+    try {
 
-    const data =
-        document.getElementById("data").value;
+        const produto =
+            document.getElementById("produto").value;
 
-    let hora = "";
+        const data =
+            document.getElementById("data").value;
 
-    // =====================================================
-    // GOES-AOD possui horário
-    // =====================================================
-
-    if (produto === "goes_aod") {
-
-        hora =
-            document.getElementById("hora").value;
-
-        if (!hora) {
-
-            alert(
-                "Selecione o horário do GOES-AOD."
-            );
-
+        if (!produto || !data) {
+            alert("Selecione produto e data.");
             return;
         }
-    }
 
-    // =====================================================
-    // Nome da camada
-    // =====================================================
+        let hora = "";
+        let nivel = "";
 
-    let nome =
-        produto + " " + data;
+        if (produto === "goes_aod") {
 
-    if (hora) {
+            hora = document.getElementById("hora").value;
 
-        nome += " " + hora;
-    }
+            if (!hora) {
+                alert("Selecione o horário do GOES-AOD.");
+                return;
+            }
+        }
 
-    // =====================================================
-    // Verificar duplicidade
-    // =====================================================
+        if (isBamProduct(produto)) {
 
-    if (layers.find(l => l.nome === nome)) {
+            hora = document.getElementById("hora").value;
+            nivel = getNivelSelecionado();
 
-        alert("Camada já carregada");
+            if (!hora) {
+                alert("Selecione o horário do BAM.");
+                return;
+            }
 
-        return;
-    }
+            if (!nivel) {
+                alert("Selecione o nível atmosférico.");
+                return;
+            }
+        }
 
-    // =====================================================
-    // Colormap
-    // =====================================================
+        let nome = `${produto} ${data}`;
 
-    let cmap =
-        await loadColormap(produto);
+        if (hora) {
+            nome += ` ${hora}`;
+        }
 
-    // =====================================================
-    // GeoTIFF
-    // =====================================================
+        if (nivel) {
+            nome += ` ${nivel}`;
+        }
 
-    let georaster =
-        await getGeoTiff(
+        if (layers.find(l => l.nome === nome)) {
+            alert("Camada já carregada.");
+            return;
+        }
+
+        const cmap = await loadColormap(produto);
+
+        const georaster = await getGeoTiff(
             produto,
             data,
-            hora
+            hora,
+            nivel
         );
 
-    // =====================================================
-    // Criar camada
-    // =====================================================
-
-    let layer =
-        createRasterLayer(
+        const layer = createRasterLayer(
             georaster,
             cmap
         );
 
-    layer.nome = nome;
-    layer.cmap = cmap;
+        layer.nome = nome;
+        layer.cmap = cmap;
 
-    layer.addTo(map);
+        layer.addTo(map);
 
-    layers.push(layer);
+        layers.push(layer);
 
-    // =====================================================
-    // Legenda
-    // =====================================================
+        createLegend(
+            cmap,
+            nome,
+            layer
+        );
 
-    createLegend(
-        cmap,
-        nome,
-        layer
-    );
+    } catch (erro) {
+
+        console.error("Erro ao adicionar camada:", erro);
+
+        alert(
+            "Não foi possível adicionar a camada:\n" +
+            erro.message
+        );
+    }
 }
 
 // ---------------------
@@ -1347,16 +1712,32 @@ return chroma.scale(cmap.colors)(ratio).hex()
 }
 
 // ---------------------
-async function loadTimeline(){
+// async function loadTimeline(){
 
-let produto=document.getElementById("produto").value
-let start=document.getElementById("startDate").value
-let end=document.getElementById("endDate").value
+// let produto=document.getElementById("produto").value
+// let start=document.getElementById("startDate").value
+// let end=document.getElementById("endDate").value
 
-if(!start || !end){
-alert("Selecione data inicial e final")
-return
-}
+// if(!start || !end){
+// alert("Selecione data inicial e final")
+// return
+// }
+
+async function loadTimeline() {
+
+    const produto =
+        document.getElementById("produto").value;
+
+    if (isBamProduct(produto)) {
+
+        alert(
+            "A timeline temporal do BAM ainda não está habilitada. " +
+            "Utilize Adicionar camada para visualizar os campos de vento."
+        );
+
+        return;
+    }
+
 
 start=start.replaceAll("-","")
 end=end.replaceAll("-","")
@@ -2019,7 +2400,12 @@ clickMarker.bindPopup(
 ).openPopup()
 
 // gera gráfico
-await buildPixelSeries()
+// await buildPixelSeries()
+if (!isBamProduct(
+    document.getElementById("produto").value
+)) {
+    await buildPixelSeries();
+}
 
 })
 
@@ -3382,39 +3768,91 @@ const resizeObserver = new ResizeObserver(() => {
         window.timelineChart.resize();
 });
 
+// const produto = document.getElementById("produto");
+// const ano = document.getElementById("ano");
+// const data = document.getElementById("data");
+// const hora = document.getElementById("hora");
+
+// if(produto)
+//     produto.onchange = loadAnos;
+
+// if(ano)
+//     ano.onchange = loadDatas;
+
+// if(data)
+//     data.onchange = loadHoras;
+
+// const timeSlider = document.getElementById("timeSlider");
+
+// if(produto) produto.onchange = loadAnos;
+// if(ano) ano.onchange = loadDatas;
+// if(timeSlider) timeSlider.oninput = updateTimeline;
+
+// document.getElementById("produto")
+//     .addEventListener("change", loadAnos);
+
+// document.getElementById("ano")
+//     .addEventListener("change", loadDatas);
+
+// document.getElementById("data")
+//     .addEventListener("change", loadHoras);
+
+
+// dragElement(document.getElementById("comparePanel"))
+// dragElement(document.getElementById("timelinePanel"))
+// resizeObserver.observe(document.getElementById("comparePanel"));
+// resizeObserver.observe(document.getElementById("timelinePanel"));
+// init()
+
 const produto = document.getElementById("produto");
 const ano = document.getElementById("ano");
 const data = document.getElementById("data");
 const hora = document.getElementById("hora");
+const nivel = document.getElementById("nivel");
 
-if(produto)
-    produto.onchange = loadAnos;
+if (produto) {
+    produto.addEventListener("change", loadAnos);
+}
 
-if(ano)
-    ano.onchange = loadDatas;
+if (ano) {
+    ano.addEventListener("change", loadDatas);
+}
 
-if(data)
-    data.onchange = loadHoras;
+if (data) {
+    data.addEventListener("change", loadHoras);
+}
 
-const timeSlider = document.getElementById("timeSlider");
+if (nivel) {
+    nivel.addEventListener("change", function() {
 
-if(produto) produto.onchange = loadAnos;
-if(ano) ano.onchange = loadDatas;
-if(timeSlider) timeSlider.oninput = updateTimeline;
+        if (isBamProduct(produto.value)) {
+            loadHoras();
+        }
+    });
+}
 
-document.getElementById("produto")
-    .addEventListener("change", loadAnos);
+const timeSlider =
+    document.getElementById("timeSlider");
 
-document.getElementById("ano")
-    .addEventListener("change", loadDatas);
+if (timeSlider) {
+    timeSlider.oninput = updateTimeline;
+}
 
-document.getElementById("data")
-    .addEventListener("change", loadHoras);
+dragElement(
+    document.getElementById("comparePanel")
+);
 
+dragElement(
+    document.getElementById("timelinePanel")
+);
 
-dragElement(document.getElementById("comparePanel"))
-dragElement(document.getElementById("timelinePanel"))
-resizeObserver.observe(document.getElementById("comparePanel"));
-resizeObserver.observe(document.getElementById("timelinePanel"));
-init()
+resizeObserver.observe(
+    document.getElementById("comparePanel")
+);
+
+resizeObserver.observe(
+    document.getElementById("timelinePanel")
+);
+
+init();
 

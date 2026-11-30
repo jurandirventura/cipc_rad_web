@@ -38,6 +38,105 @@ CETESB_JSON = "/data/cetesb/lista_estacoes.json"
 # Dados CSV CETESB
 CETESB_CSV = "/data/cetesb/media_diaria_csvs"
 
+# ==========================================================
+# PRODUTOS DE VENTO BAM
+# ==========================================================
+
+BAM_WIND_DIR = os.path.join(
+    DATA_DIR,
+    "BAM",
+    "WIND"
+)
+
+BAM_PRODUCTS = {
+    "BAM_WIND_SPEED": "SPEED",
+    "BAM_WIND_DIRECTION": "DIRECTION",
+    "BAM_WIND_U": "U",
+    "BAM_WIND_V": "V"
+}
+
+BAM_LEVELS = {
+    "surface": ["SURFACE"],
+    "1000hPa": ["1000hPa"],
+    "850hPa": ["850hPa"],
+    "500hPa": ["500hPa"],
+    "200hPa": ["200hPa"]
+}
+
+def get_bam_folder(produto, ano, data=None):
+
+    if produto not in BAM_PRODUCTS:
+        return None
+
+    if not re.fullmatch(r"\d{4}", ano):
+        return None
+
+    if data is not None and not re.fullmatch(r"\d{8}", data):
+        return None
+
+    pasta = os.path.join(BAM_WIND_DIR, ano)
+
+    if data:
+        pasta = os.path.join(pasta, data)
+
+    return pasta
+
+
+def get_bam_files(produto, ano, data=None, nivel=None):
+
+    if produto not in BAM_PRODUCTS:
+        return []
+
+    pasta = get_bam_folder(produto, ano, data)
+
+    if not pasta or not os.path.isdir(pasta):
+        return []
+
+    variavel = BAM_PRODUCTS[produto]
+
+    arquivos = []
+
+    tokens_nivel = None
+
+    if nivel is not None:
+
+        tokens_nivel = BAM_LEVELS.get(nivel)
+
+        if tokens_nivel is None:
+            return []
+
+    for nome in os.listdir(pasta):
+
+        if not nome.endswith(".tif"):
+            continue
+
+        if not nome.startswith(f"BAM_WIND_{variavel}_"):
+            continue
+
+        if tokens_nivel:
+
+            corresponde = any(
+                f"_{token}_" in nome
+                for token in tokens_nivel
+            )
+
+            if not corresponde:
+                continue
+
+        if data and not re.search(
+            rf"_{data}\d{{2}}\.tif$",
+            nome
+        ):
+            continue
+
+        arquivos.append(
+            os.path.join(pasta, nome)
+        )
+
+    return sorted(arquivos)
+
+
+
 # ---------------------------------------------------
 @app.route("/")
 def index():
@@ -45,6 +144,19 @@ def index():
 
 
 # ---------------------------------------------------
+# @app.route("/api/produtos")
+# def produtos():
+
+#     if not os.path.exists(DATA_DIR):
+#         return jsonify([])
+
+#     produtos = [
+#         d for d in os.listdir(DATA_DIR)
+#         if os.path.isdir(os.path.join(DATA_DIR, d))
+#     ]
+
+#     return jsonify(sorted(produtos))
+
 @app.route("/api/produtos")
 def produtos():
 
@@ -56,46 +168,103 @@ def produtos():
         if os.path.isdir(os.path.join(DATA_DIR, d))
     ]
 
-    return jsonify(sorted(produtos))
+    if os.path.isdir(BAM_WIND_DIR):
+        produtos.extend(BAM_PRODUCTS.keys())
 
+    return jsonify(sorted(set(produtos)))
 
 # ---------------------------------------------------
+# @app.route("/api/anos/<produto>")
+# def anos(produto):
+
+#     path = os.path.join(DATA_DIR, produto)
+
+#     anos = [
+#         d for d in os.listdir(path)
+#         if os.path.isdir(os.path.join(path, d))
+#     ]
+
+#     return jsonify(sorted(anos))
+
 @app.route("/api/anos/<produto>")
 def anos(produto):
 
-    path = os.path.join(DATA_DIR, produto)
+    if produto in BAM_PRODUCTS:
 
-    anos = [
-        d for d in os.listdir(path)
-        if os.path.isdir(os.path.join(path, d))
-    ]
+        if not os.path.isdir(BAM_WIND_DIR):
+            return jsonify([])
 
-    return jsonify(sorted(anos))
+        resultado = [
+            d for d in os.listdir(BAM_WIND_DIR)
+            if re.fullmatch(r"\d{4}", d)
+            and os.path.isdir(
+                os.path.join(BAM_WIND_DIR, d)
+            )
+        ]
+
+        return jsonify(sorted(resultado))
+
+    # MANTER A IMPLEMENTAÇÃO ORIGINAL ABAIXO
+
+
 
 
 # ---------------------------------------------------
+# @app.route("/api/datas/<produto>/<ano>")
+# def datas(produto, ano):
+
+#     path = os.path.join(DATA_DIR, produto, ano)
+
+#     # datas = []
+#     datas = set()
+
+#     for f in os.listdir(path):
+
+#         if f.endswith(".tif"):
+
+#             # extrai data YYYYMMDD do nome
+#             m = re.search(r'(\d{8})', f)
+
+#             if m:
+#                 # datas.append(m.group(1))
+#                 datas.add(m.group(1))
+
+#     # return jsonify(sorted(datas))
+#     return jsonify(sorted(datas))
+
+
 @app.route("/api/datas/<produto>/<ano>")
 def datas(produto, ano):
 
-    path = os.path.join(DATA_DIR, produto, ano)
+    if produto in BAM_PRODUCTS:
 
-    # datas = []
-    datas = set()
+        pasta = get_bam_folder(produto, ano)
 
-    for f in os.listdir(path):
+        if not pasta or not os.path.isdir(pasta):
+            return jsonify([])
 
-        if f.endswith(".tif"):
+        resultado = []
 
-            # extrai data YYYYMMDD do nome
-            m = re.search(r'(\d{8})', f)
+        for d in os.listdir(pasta):
 
-            if m:
-                # datas.append(m.group(1))
-                datas.add(m.group(1))
+            if re.fullmatch(r"\d{8}", d):
 
-    # return jsonify(sorted(datas))
-    return jsonify(sorted(datas))
+                subpasta = os.path.join(pasta, d)
 
+                if os.path.isdir(subpasta):
+
+                    arquivos = get_bam_files(
+                        produto,
+                        ano,
+                        d
+                    )
+
+                    if arquivos:
+                        resultado.append(d)
+
+        return jsonify(sorted(set(resultado)))
+
+    # MANTER A IMPLEMENTAÇÃO ORIGINAL ABAIXO
 
 # ---------------------------------------------------
 
@@ -114,6 +283,60 @@ def get_geotiff(produto, ano, data, hora=None):
         return {
             "erro": f"Diretório não encontrado: {path}"
         }, 404
+
+
+    # =====================================================
+    # BAM WIND
+    # =====================================================
+
+    if produto in BAM_PRODUCTS:
+
+        nivel = request.args.get("nivel", "surface")
+
+        if not re.fullmatch(r"\d{4}", ano):
+            return {"erro": "Ano inválido"}, 400
+
+        if not re.fullmatch(r"\d{8}", data):
+            return {"erro": "Data inválida"}, 400
+
+        if not hora:
+            return {"erro": "Horário não informado"}, 400
+
+        hora_limpa = hora.replace(":", "")
+
+        if not re.fullmatch(r"\d{2}", hora_limpa):
+            return {"erro": "Horário inválido"}, 400
+
+        arquivos = get_bam_files(
+            produto,
+            ano,
+            data,
+            nivel
+        )
+
+        timestamp = data + hora_limpa
+
+        arquivo = next(
+            (
+                f for f in arquivos
+                if f.endswith(f"_{timestamp}.tif")
+            ),
+            None
+        )
+
+        if arquivo is None:
+            return {
+                "erro": (
+                    f"GeoTIFF BAM não encontrado: "
+                    f"{produto}, {nivel}, {timestamp}"
+                )
+            }, 404
+
+        return send_file(
+            arquivo,
+            mimetype="image/tiff"
+        )
+
 
     # =====================================================
     # GOES-AOD
@@ -169,52 +392,84 @@ def get_geotiff(produto, ano, data, hora=None):
 
 # ---------------------------------------------------
 
+# @app.route("/api/horas/<produto>/<ano>/<data>")
+# def get_horas(produto, ano, data):
+
+#     if produto == "goes_aod":
+
+#         pasta = f"/data/geotiff/goes_aod/{ano}"
+
+#     else:
+
+#         return jsonify([])
+
+#     if not os.path.exists(pasta):
+
+#         return jsonify([])
+
+#     horas = []
+
+#     for arquivo in os.listdir(pasta):
+
+#         if not arquivo.endswith(".tif"):
+#             continue
+
+#         # Exemplo:
+#         # aod_goes16_20240816_143020.tif
+
+#         match = re.search(
+#             rf"_{data}_(\d{{6}})\.tif$",
+#             arquivo
+#         )
+
+#         if match:
+
+#             hora = match.group(1)
+
+#             hora_formatada = (
+#                 hora[0:2] + ":" +
+#                 hora[2:4] + ":" +
+#                 hora[4:6]
+#             )
+
+#             horas.append(hora_formatada)
+
+#     horas = sorted(set(horas))
+
+#     return jsonify(horas)
+
+
 @app.route("/api/horas/<produto>/<ano>/<data>")
 def get_horas(produto, ano, data):
 
-    if produto == "goes_aod":
+    if produto in BAM_PRODUCTS:
 
-        pasta = f"/data/geotiff/goes_aod/{ano}"
+        nivel = request.args.get("nivel", "surface")
 
-    else:
-
-        return jsonify([])
-
-    if not os.path.exists(pasta):
-
-        return jsonify([])
-
-    horas = []
-
-    for arquivo in os.listdir(pasta):
-
-        if not arquivo.endswith(".tif"):
-            continue
-
-        # Exemplo:
-        # aod_goes16_20240816_143020.tif
-
-        match = re.search(
-            rf"_{data}_(\d{{6}})\.tif$",
-            arquivo
+        arquivos = get_bam_files(
+            produto,
+            ano,
+            data,
+            nivel
         )
 
-        if match:
+        horas = set()
 
-            hora = match.group(1)
+        for arquivo in arquivos:
 
-            hora_formatada = (
-                hora[0:2] + ":" +
-                hora[2:4] + ":" +
-                hora[4:6]
+            nome = os.path.basename(arquivo)
+
+            m = re.search(
+                rf"_{data}(\d{{2}})\.tif$",
+                nome
             )
 
-            horas.append(hora_formatada)
+            if m:
+                horas.add(m.group(1))
 
-    horas = sorted(set(horas))
+        return jsonify(sorted(horas))
 
-    return jsonify(horas)
-
+    # MANTER A IMPLEMENTAÇÃO ORIGINAL DO GOES ABAIXO
 
 # ---------------------------------------------------
 @app.route("/api/colormap/<product>")
@@ -228,7 +483,14 @@ def get_colormap(product):
             return {"error": str(e)}, 500
         #data = json.load(f)
 
-    return jsonify(data[product])
+    # return jsonify(data[product])
+    if product not in data:
+        return jsonify({
+            "erro": f"Colormap não encontrado: {product}"
+        }), 404
+
+    return jsonify(data[product])    
+
 
 # ---------------------------------------------------
 
