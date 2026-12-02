@@ -3854,5 +3854,193 @@ resizeObserver.observe(
     document.getElementById("timelinePanel")
 );
 
+
+
+// =========================================================
+// VETORES DE VENTO BAM — camada independente dos GeoTIFFs
+// API esperada: /api/bam/wind_vectors/<ano>/<data>/<hora>?nivel=...
+// =========================================================
+
+const bamWindVectorLayer = L.layerGroup();
+if (typeof layerControl !== "undefined") {
+    layerControl.addOverlay(bamWindVectorLayer, "Setas de vento BAM");
+}
+
+function windSpeedColor(speed) {
+    if (speed < 2) return "#2c7bb6";
+    if (speed < 5) return "#00a6ca";
+    if (speed < 10) return "#00ccbc";
+    if (speed < 15) return "#90eb9d";
+    if (speed < 20) return "#ffff8c";
+    if (speed < 30) return "#f9d057";
+    if (speed < 40) return "#f29e2e";
+    return "#d7191c";
+}
+
+async function fillBamVectorYears() {
+    const yearSelect = document.getElementById("bamVectorYear");
+    const response = await fetch("/api/anos/BAM_WIND_U", {cache: "no-store"});
+    if (!response.ok) throw new Error(`Erro ao consultar anos BAM: HTTP ${response.status}`);
+    const years = await response.json();
+    yearSelect.innerHTML = "";
+    years.forEach(year => yearSelect.add(new Option(year, year)));
+    if (years.length) await fillBamVectorDates();
+}
+
+async function fillBamVectorDates() {
+    const year = document.getElementById("bamVectorYear").value;
+    const dateSelect = document.getElementById("bamVectorDate");
+    dateSelect.innerHTML = "";
+    document.getElementById("bamVectorHour").innerHTML = "";
+    if (!year) return;
+
+    const response = await fetch(`/api/datas/BAM_WIND_U/${year}`, {cache: "no-store"});
+    if (!response.ok) throw new Error(`Erro ao consultar datas BAM: HTTP ${response.status}`);
+    const dates = await response.json();
+    dates.forEach(date => dateSelect.add(new Option(formatarData(date), date)));
+    if (dates.length) await fillBamVectorHours();
+}
+
+async function fillBamVectorHours() {
+    const year = document.getElementById("bamVectorYear").value;
+    const date = document.getElementById("bamVectorDate").value;
+    const level = document.getElementById("bamVectorLevel").value;
+    const hourSelect = document.getElementById("bamVectorHour");
+    hourSelect.innerHTML = "";
+    if (!year || !date) return;
+
+    const url = `/api/horas/BAM_WIND_U/${year}/${date}?nivel=${encodeURIComponent(level)}`;
+    const response = await fetch(url, {cache: "no-store"});
+    if (!response.ok) throw new Error(`Erro ao consultar horários BAM: HTTP ${response.status}`);
+    const hours = await response.json();
+    hours.forEach(hour => hourSelect.add(new Option(`${hour}:00 UTC`, hour)));
+}
+
+async function addBamWindVectors() {
+    const year = document.getElementById("bamVectorYear").value;
+    const date = document.getElementById("bamVectorDate").value;
+    const hour = document.getElementById("bamVectorHour").value;
+    const level = document.getElementById("bamVectorLevel").value;
+    const stride = document.getElementById("bamVectorStride").value;
+
+    if (!year || !date || !hour) {
+        alert("Selecione ano, data, horário e nível do vento BAM.");
+        return;
+    }
+
+    const url = `/api/bam/wind_vectors/${year}/${date}/${hour}` +
+        `?nivel=${encodeURIComponent(level)}&stride=${encodeURIComponent(stride)}`;
+
+    const response = await fetch(url, {cache: "no-store"});
+    const payload = await response.json();
+    if (!response.ok) {
+        throw new Error(payload.erro || `Erro HTTP ${response.status} ao obter vetores BAM.`);
+    }
+
+    bamWindVectorLayer.clearLayers();
+
+    const geojsonLayer = L.geoJSON(payload, {
+        pointToLayer: (feature, latlng) => {
+            const p = feature.properties || {};
+            const bearing = Number(p.bearing_to || 0);
+            const speed = Number(p.speed || 0);
+            const color = windSpeedColor(speed);
+
+            const icon = L.divIcon({
+                className: "bam-wind-arrow-icon",
+                html: `<div style="
+                    color:${color};
+                    font-size:19px;
+                    line-height:20px;
+                    font-weight:bold;
+                    text-shadow:-1px -1px 1px white,1px 1px 1px white;
+                    transform:rotate(${bearing - 90}deg);
+                    transform-origin:50% 50%;
+                ">➤</div>`,
+                iconSize: [20, 20],
+                iconAnchor: [10, 10]
+            });
+
+            return L.marker(latlng, {icon, keyboard: false, interactive: true});
+        },
+        onEachFeature: (feature, layer) => {
+            const p = feature.properties || {};
+            layer.bindTooltip(
+                `Vento BAM — ${level}<br>` +
+                `Velocidade: ${Number(p.speed || 0).toFixed(1)} m/s<br>` +
+                `U: ${Number(p.u || 0).toFixed(1)} m/s | ` +
+                `V: ${Number(p.v || 0).toFixed(1)} m/s`,
+                {direction: "top"}
+            );
+        }
+    });
+
+    bamWindVectorLayer.addLayer(geojsonLayer);
+    if (!map.hasLayer(bamWindVectorLayer)) bamWindVectorLayer.addTo(map);
+
+    console.log("Vetores BAM carregados:", payload.features?.length || 0);
+}
+
+function createBamVectorControl() {
+    const control = L.control({position: "topright"});
+    control.onAdd = function() {
+        const div = L.DomUtil.create("div", "leaflet-bar bam-vector-control");
+        div.style.cssText = "background:white;padding:8px;width:190px;line-height:1.5;font:12px Arial;box-shadow:0 1px 5px #777";
+        div.innerHTML = `
+            <div style="font-weight:bold;margin-bottom:5px">Vetores de vento BAM</div>
+            <label>Nível</label>
+            <select id="bamVectorLevel" style="width:100%;margin-bottom:4px">
+                <option value="surface">Superfície</option>
+                <option value="1000hPa">1000 hPa</option>
+                <option value="850hPa" selected>850 hPa</option>
+                <option value="500hPa">500 hPa</option>
+                <option value="200hPa">200 hPa</option>
+            </select>
+            <label>Ano / Data / Hora (UTC)</label>
+            <select id="bamVectorYear" style="width:100%;margin-bottom:4px"></select>
+            <select id="bamVectorDate" style="width:100%;margin-bottom:4px"></select>
+            <select id="bamVectorHour" style="width:100%;margin-bottom:4px"></select>
+            <label>Espaçamento (pixels da grade)</label>
+            <select id="bamVectorStride" style="width:100%;margin-bottom:6px">
+                <option value="12">12 — mais setas</option>
+                <option value="20" selected>20 — padrão</option>
+                <option value="30">30 — menos setas</option>
+                <option value="40">40 — poucas setas</option>
+            </select>
+            <button id="bamVectorAdd" type="button" style="width:100%">Adicionar / atualizar setas</button>
+            <button id="bamVectorClear" type="button" style="width:100%;margin-top:4px">Remover setas</button>
+        `;
+        L.DomEvent.disableClickPropagation(div);
+        L.DomEvent.disableScrollPropagation(div);
+        return div;
+    };
+    control.addTo(map);
+
+    document.getElementById("bamVectorYear").addEventListener("change", () =>
+        fillBamVectorDates().catch(console.error)
+    );
+    document.getElementById("bamVectorDate").addEventListener("change", () =>
+        fillBamVectorHours().catch(console.error)
+    );
+    document.getElementById("bamVectorLevel").addEventListener("change", () =>
+        fillBamVectorHours().catch(console.error)
+    );
+    document.getElementById("bamVectorAdd").addEventListener("click", () =>
+        addBamWindVectors().catch(error => {
+            console.error(error);
+            alert(error.message || "Não foi possível carregar os vetores BAM.");
+        })
+    );
+    document.getElementById("bamVectorClear").addEventListener("click", () =>
+        bamWindVectorLayer.clearLayers()
+    );
+
+    fillBamVectorYears().catch(error =>
+        console.error("Não foi possível inicializar os controles dos vetores BAM:", error)
+    );
+}
+
+createBamVectorControl();
+
 init();
 

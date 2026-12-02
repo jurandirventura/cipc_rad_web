@@ -11,12 +11,13 @@ RUN apt-get update && apt-get install -y \
 COPY . .
 
 #RUN pip install flask georaster georaster-layer-for-leaflet
-RUN pip install \
+RUN pip install --no-cache-dir \
     flask \
     pandas \
     numpy \
     rasterio \
-    georaster
+    georaster \
+    pyproj
 
 EXPOSE 5000
 
