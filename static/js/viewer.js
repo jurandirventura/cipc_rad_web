@@ -3855,16 +3855,22 @@ resizeObserver.observe(
 );
 
 
-
 // =========================================================
-// VETORES DE VENTO BAM — camada independente dos GeoTIFFs
-// API esperada: /api/bam/wind_vectors/<ano>/<data>/<hora>?nivel=...
+// VETORES DE VENTO BAM — camada Canvas independente dos GeoTIFFs
+// Direção: para onde o vento sopra
+// Comprimento: proporcional à velocidade (m/s)
+// Cores: escala atual de velocidade
 // =========================================================
 
 const bamWindVectorLayer = L.layerGroup();
+
 if (typeof layerControl !== "undefined") {
-    layerControl.addOverlay(bamWindVectorLayer, "Setas de vento BAM");
+    layerControl.addOverlay(bamWindVectorLayer, "Vetores de vento BAM");
 }
+
+// ---------------------------------------------------------
+// CORES — manter a escala original
+// ---------------------------------------------------------
 
 function windSpeedColor(speed) {
     if (speed < 2) return "#2c7bb6";
@@ -3877,46 +3883,423 @@ function windSpeedColor(speed) {
     return "#d7191c";
 }
 
+// ---------------------------------------------------------
+// CAMADA CANVAS PARA DESENHAR AS SETAS
+// Evita criar milhares de marcadores Leaflet individuais.
+// ---------------------------------------------------------
+
+const BamWindCanvasLayer = L.Layer.extend({
+
+    initialize: function(features = []) {
+        this._features = features;
+    },
+
+    onAdd: function(map) {
+        this._map = map;
+
+        this._canvas = L.DomUtil.create(
+            "canvas",
+            "leaflet-bam-wind-canvas"
+        );
+
+        this._canvas.style.position = "absolute";
+        this._canvas.style.pointerEvents = "none";
+        this._canvas.style.zIndex = "400";
+
+        map.getPanes().overlayPane.appendChild(this._canvas);
+
+        map.on("moveend zoomend resize", this._reset, this);
+
+        this._reset();
+    },
+
+    onRemove: function(map) {
+        map.off("moveend zoomend resize", this._reset, this);
+
+        L.DomUtil.remove(this._canvas);
+
+        this._canvas = null;
+        this._map = null;
+    },
+
+    setFeatures: function(features) {
+        this._features = features || [];
+
+        if (this._map) {
+            this._reset();
+        }
+    },
+
+    _reset: function() {
+        if (!this._map || !this._canvas) return;
+
+        const map = this._map;
+        const canvas = this._canvas;
+
+        const bounds = map.getPixelBounds();
+        const size = bounds.getSize();
+        const pixelOrigin = map.getPixelOrigin();
+
+        const topLeft = bounds.min.subtract(pixelOrigin);
+
+        L.DomUtil.setPosition(canvas, topLeft);
+
+        const dpr = window.devicePixelRatio || 1;
+
+        canvas.width = Math.max(1, Math.round(size.x * dpr));
+        canvas.height = Math.max(1, Math.round(size.y * dpr));
+
+        canvas.style.width = `${size.x}px`;
+        canvas.style.height = `${size.y}px`;
+
+        const ctx = canvas.getContext("2d");
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.x, size.y);
+
+        this._draw(ctx, bounds.min, size);
+    },
+
+
+    // Seta mais fina --------------------------
+    _draw: function(ctx, pixelOrigin, size) {
+
+        const map = this._map;
+
+        this._features.forEach(feature => {
+
+            if (!feature.geometry || !feature.geometry.coordinates) {
+                return;
+            }
+
+            const [lon, lat] = feature.geometry.coordinates;
+            const p = feature.properties || {};
+
+            const speed = Number(p.speed);
+            const bearing = Number(p.bearing_to);
+
+            if (
+                !Number.isFinite(lat) ||
+                !Number.isFinite(lon) ||
+                !Number.isFinite(speed) ||
+                !Number.isFinite(bearing)
+            ) {
+                return;
+            }
+
+            // Projeta a coordenada geográfica para o Canvas.
+            const point = map.project([lat, lon]);
+
+            const x = point.x - pixelOrigin.x;
+            const y = point.y - pixelOrigin.y;
+
+            // Evita desenhar pontos fora da área visível.
+            if (
+                x < -30 || x > size.x + 30 ||
+                y < -30 || y > size.y + 30
+            ) {
+                return;
+            }
+
+            const color = windSpeedColor(speed);
+
+            // Comprimento proporcional à velocidade.
+            // Vetores mais discretos, com limites controlados.
+            const length = Math.max(
+                6,
+                Math.min(19, 5 + speed * 0.40)
+            );
+
+            // Bearing meteorológico:
+            // 0° = norte; 90° = leste; 180° = sul.
+            // A seta aponta para onde o vento sopra.
+            const angle = (bearing - 90) * Math.PI / 180;
+
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle);
+
+            const halfLength = length * 0.5;
+
+            const x1 = x - dx * halfLength;
+            const y1 = y - dy * halfLength;
+
+            const x2 = x + dx * halfLength;
+            const y2 = y + dy * halfLength;
+
+            // Ponta menor e mais fina.
+            const headLength = Math.max(
+                2.5,
+                Math.min(4.5, length * 0.27)
+            );
+
+            const headWidth = headLength * 0.55;
+
+            const baseX = x2 - dx * headLength;
+            const baseY = y2 - dy * headLength;
+
+            const perpX = -dy;
+            const perpY = dx;
+
+            // Contorno discreto para contraste.
+            ctx.save();
+
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+
+            ctx.shadowColor = "rgba(0,0,0,0.45)";
+            ctx.shadowBlur = 1;
+
+            // Haste fina.
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+
+            // Ponta da seta.
+            ctx.beginPath();
+
+            ctx.moveTo(x2, y2);
+
+            ctx.lineTo(
+                baseX + perpX * headWidth,
+                baseY + perpY * headWidth
+            );
+
+            ctx.lineTo(
+                baseX - perpX * headWidth,
+                baseY - perpY * headWidth
+            );
+
+            ctx.closePath();
+
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            ctx.restore();
+        });
+    }
+
+
+
+    // // Seta mais grossa  --------------------  
+    // _draw: function(ctx, pixelOrigin, size) {
+
+    //     const map = this._map;
+
+    //     this._features.forEach(feature => {
+
+    //         if (!feature.geometry || !feature.geometry.coordinates) {
+    //             return;
+    //         }
+
+    //         const [lon, lat] = feature.geometry.coordinates;
+    //         const p = feature.properties || {};
+
+    //         const speed = Number(p.speed);
+    //         const bearing = Number(p.bearing_to);
+
+    //         if (
+    //             !Number.isFinite(lat) ||
+    //             !Number.isFinite(lon) ||
+    //             !Number.isFinite(speed) ||
+    //             !Number.isFinite(bearing)
+    //         ) {
+    //             return;
+    //         }
+
+    //         // Projeta a coordenada geográfica para o Canvas.
+    //         const point = map.project([lat, lon]);
+
+    //         const x = point.x - pixelOrigin.x;
+    //         const y = point.y - pixelOrigin.y;
+
+    //         // Evita desenhar pontos fora da área visível.
+    //         if (
+    //             x < -30 || x > size.x + 30 ||
+    //             y < -30 || y > size.y + 30
+    //         ) {
+    //             return;
+    //         }
+
+    //         const color = windSpeedColor(speed);
+
+    //         // Comprimento proporcional à velocidade.
+    //         // Limites para manter a leitura visual.
+    //         const length = Math.max(
+    //             7,
+    //             Math.min(22, 5 + speed * 0.55)
+    //         );
+
+    //         // Bearing meteorológico:
+    //         // 0° = norte; 90° = leste; 180° = sul.
+    //         // A seta aponta para onde o vento sopra.
+    //         const angle = (bearing - 90) * Math.PI / 180;
+
+    //         const dx = Math.cos(angle);
+    //         const dy = Math.sin(angle);
+
+    //         const halfLength = length * 0.45;
+
+    //         const x1 = x - dx * halfLength;
+    //         const y1 = y - dy * halfLength;
+
+    //         const x2 = x + dx * halfLength;
+    //         const y2 = y + dy * halfLength;
+
+    //         // Dimensões da ponta.
+    //         const headLength = Math.max(
+    //             3.5,
+    //             Math.min(7, length * 0.38)
+    //         );
+
+    //         const headWidth = headLength * 0.65;
+
+    //         const baseX = x2 - dx * headLength;
+    //         const baseY = y2 - dy * headLength;
+
+    //         const perpX = -dy;
+    //         const perpY = dx;
+
+    //         // Haste.
+    //         ctx.beginPath();
+    //         ctx.moveTo(x1, y1);
+    //         ctx.lineTo(x2, y2);
+
+    //         ctx.strokeStyle = color;
+    //         ctx.lineWidth = 1.7;
+    //         ctx.lineCap = "round";
+
+    //         // Contorno discreto para contraste com o satélite.
+    //         ctx.shadowColor = "rgba(0,0,0,0.65)";
+    //         ctx.shadowBlur = 2;
+
+    //         ctx.stroke();
+
+    //         // Ponta da seta.
+    //         ctx.beginPath();
+
+    //         ctx.moveTo(x2, y2);
+
+    //         ctx.lineTo(
+    //             baseX + perpX * headWidth,
+    //             baseY + perpY * headWidth
+    //         );
+
+    //         ctx.lineTo(
+    //             baseX - perpX * headWidth,
+    //             baseY - perpY * headWidth
+    //         );
+
+    //         ctx.closePath();
+
+    //         ctx.fillStyle = color;
+    //         ctx.fill();
+
+    //         ctx.shadowBlur = 0;
+    //     });
+    // }
+});
+
+// ---------------------------------------------------------
+// PREENCHIMENTO DOS CONTROLES DE ANO, DATA E HORA
+// ---------------------------------------------------------
+
 async function fillBamVectorYears() {
+
     const yearSelect = document.getElementById("bamVectorYear");
-    const response = await fetch("/api/anos/BAM_WIND_U", {cache: "no-store"});
-    if (!response.ok) throw new Error(`Erro ao consultar anos BAM: HTTP ${response.status}`);
+
+    const response = await fetch(
+        "/api/anos/BAM_WIND_U",
+        {cache: "no-store"}
+    );
+
+    if (!response.ok) {
+        throw new Error(`Erro ao consultar anos BAM: HTTP ${response.status}`);
+    }
+
     const years = await response.json();
+
     yearSelect.innerHTML = "";
-    years.forEach(year => yearSelect.add(new Option(year, year)));
-    if (years.length) await fillBamVectorDates();
+
+    years.forEach(year => {
+        yearSelect.add(new Option(year, year));
+    });
+
+    if (years.length) {
+        await fillBamVectorDates();
+    }
 }
 
 async function fillBamVectorDates() {
+
     const year = document.getElementById("bamVectorYear").value;
+
     const dateSelect = document.getElementById("bamVectorDate");
+    const hourSelect = document.getElementById("bamVectorHour");
+
     dateSelect.innerHTML = "";
-    document.getElementById("bamVectorHour").innerHTML = "";
+    hourSelect.innerHTML = "";
+
     if (!year) return;
 
-    const response = await fetch(`/api/datas/BAM_WIND_U/${year}`, {cache: "no-store"});
-    if (!response.ok) throw new Error(`Erro ao consultar datas BAM: HTTP ${response.status}`);
+    const response = await fetch(
+        `/api/datas/BAM_WIND_U/${year}`,
+        {cache: "no-store"}
+    );
+
+    if (!response.ok) {
+        throw new Error(`Erro ao consultar datas BAM: HTTP ${response.status}`);
+    }
+
     const dates = await response.json();
-    dates.forEach(date => dateSelect.add(new Option(formatarData(date), date)));
-    if (dates.length) await fillBamVectorHours();
+
+    dates.forEach(date => {
+        dateSelect.add(new Option(formatarData(date), date));
+    });
+
+    if (dates.length) {
+        await fillBamVectorHours();
+    }
 }
 
 async function fillBamVectorHours() {
+
     const year = document.getElementById("bamVectorYear").value;
     const date = document.getElementById("bamVectorDate").value;
     const level = document.getElementById("bamVectorLevel").value;
+
     const hourSelect = document.getElementById("bamVectorHour");
+
     hourSelect.innerHTML = "";
+
     if (!year || !date) return;
 
-    const url = `/api/horas/BAM_WIND_U/${year}/${date}?nivel=${encodeURIComponent(level)}`;
+    const url =
+        `/api/horas/BAM_WIND_U/${year}/${date}` +
+        `?nivel=${encodeURIComponent(level)}`;
+
     const response = await fetch(url, {cache: "no-store"});
-    if (!response.ok) throw new Error(`Erro ao consultar horários BAM: HTTP ${response.status}`);
+
+    if (!response.ok) {
+        throw new Error(`Erro ao consultar horários BAM: HTTP ${response.status}`);
+    }
+
     const hours = await response.json();
-    hours.forEach(hour => hourSelect.add(new Option(`${hour}:00 UTC`, hour)));
+
+    hours.forEach(hour => {
+        hourSelect.add(new Option(`${hour}:00 UTC`, hour));
+    });
 }
 
+// ---------------------------------------------------------
+// CARREGAR E DESENHAR OS VETORES
+// ---------------------------------------------------------
+
 async function addBamWindVectors() {
+
     const year = document.getElementById("bamVectorYear").value;
     const date = document.getElementById("bamVectorDate").value;
     const hour = document.getElementById("bamVectorHour").value;
@@ -3928,119 +4311,420 @@ async function addBamWindVectors() {
         return;
     }
 
-    const url = `/api/bam/wind_vectors/${year}/${date}/${hour}` +
-        `?nivel=${encodeURIComponent(level)}&stride=${encodeURIComponent(stride)}`;
+    const url =
+        `/api/bam/wind_vectors/${year}/${date}/${hour}` +
+        `?nivel=${encodeURIComponent(level)}` +
+        `&stride=${encodeURIComponent(stride)}`;
 
     const response = await fetch(url, {cache: "no-store"});
+
     const payload = await response.json();
+
     if (!response.ok) {
-        throw new Error(payload.erro || `Erro HTTP ${response.status} ao obter vetores BAM.`);
+        throw new Error(
+            payload.erro ||
+            `Erro HTTP ${response.status} ao obter vetores BAM.`
+        );
     }
 
+    if (!payload.features || !payload.features.length) {
+        throw new Error("A API BAM não retornou vetores para esta seleção.");
+    }
+
+    // Remove a representação anterior.
     bamWindVectorLayer.clearLayers();
 
+    // Camada Canvas com as setas.
+    const canvasLayer = new BamWindCanvasLayer(payload.features);
+
+    bamWindVectorLayer.addLayer(canvasLayer);
+
+    // -----------------------------------------------------
+    // Camada transparente para interação e tooltips.
+    // Os pontos não aparecem visualmente.
+    // -----------------------------------------------------
+
+    const hitRenderer = L.canvas({padding: 0.5});
+
     const geojsonLayer = L.geoJSON(payload, {
+
         pointToLayer: (feature, latlng) => {
-            const p = feature.properties || {};
-            const bearing = Number(p.bearing_to || 0);
-            const speed = Number(p.speed || 0);
-            const color = windSpeedColor(speed);
 
-            const icon = L.divIcon({
-                className: "bam-wind-arrow-icon",
-                html: `<div style="
-                    color:${color};
-                    font-size:19px;
-                    line-height:20px;
-                    font-weight:bold;
-                    text-shadow:-1px -1px 1px white,1px 1px 1px white;
-                    transform:rotate(${bearing - 90}deg);
-                    transform-origin:50% 50%;
-                ">➤</div>`,
-                iconSize: [20, 20],
-                iconAnchor: [10, 10]
+            return L.circleMarker(latlng, {
+                renderer: hitRenderer,
+                radius: 8,
+                stroke: false,
+                fill: true,
+                fillColor: "#ffffff",
+                fillOpacity: 0,
+                interactive: true
             });
-
-            return L.marker(latlng, {icon, keyboard: false, interactive: true});
         },
+
         onEachFeature: (feature, layer) => {
+
             const p = feature.properties || {};
+
+            const speed = Number(p.speed || 0);
+            const speedKmh = speed * 3.6;
+            const speedKnots = speed * 1.94384;
+
+            const bearingTo = Number(p.bearing_to || 0);
+            const directionFrom = Number(p.direction_from || 0);
+
             layer.bindTooltip(
-                `Vento BAM — ${level}<br>` +
-                `Velocidade: ${Number(p.speed || 0).toFixed(1)} m/s<br>` +
+                `<b>Vento BAM — ${level}</b><br>` +
+                `Velocidade: ${speed.toFixed(1)} m/s<br>` +
+                `Velocidade: ${speedKmh.toFixed(1)} km/h<br>` +
+                `Velocidade: ${speedKnots.toFixed(1)} nós<br>` +
+                `Direção para: ${bearingTo.toFixed(0)}°<br>` +
+                `Direção de origem: ${directionFrom.toFixed(0)}°<br>` +
                 `U: ${Number(p.u || 0).toFixed(1)} m/s | ` +
                 `V: ${Number(p.v || 0).toFixed(1)} m/s`,
-                {direction: "top"}
+                {
+                    direction: "top",
+                    sticky: true
+                }
             );
         }
     });
 
     bamWindVectorLayer.addLayer(geojsonLayer);
-    if (!map.hasLayer(bamWindVectorLayer)) bamWindVectorLayer.addTo(map);
 
-    console.log("Vetores BAM carregados:", payload.features?.length || 0);
+    if (!map.hasLayer(bamWindVectorLayer)) {
+        bamWindVectorLayer.addTo(map);
+    }
+
+    console.log(
+        `Vetores BAM carregados: ${payload.features.length}`,
+        `Nível: ${level}`,
+        `Espaçamento: ${stride}`
+    );
 }
 
+// ---------------------------------------------------------
+// CONTROLE DO MAPA
+// ---------------------------------------------------------
+
 function createBamVectorControl() {
+
     const control = L.control({position: "topright"});
+
     control.onAdd = function() {
-        const div = L.DomUtil.create("div", "leaflet-bar bam-vector-control");
-        div.style.cssText = "background:white;padding:8px;width:190px;line-height:1.5;font:12px Arial;box-shadow:0 1px 5px #777";
+
+        const div = L.DomUtil.create(
+            "div",
+            "leaflet-bar bam-vector-control"
+        );
+
+        div.style.cssText = `
+            background:white;
+            padding:8px;
+            width:190px;
+            line-height:1.5;
+            font:12px Arial;
+            box-shadow:0 1px 5px #777;
+        `;
+
         div.innerHTML = `
-            <div style="font-weight:bold;margin-bottom:5px">Vetores de vento BAM</div>
-            <label>Nível</label>
-            <select id="bamVectorLevel" style="width:100%;margin-bottom:4px">
+            <div style="font-weight:bold;margin-bottom:5px">
+                Vetores de vento BAM
+            </div>
+
+            <label>Nível atmosférico</label>
+
+            <select id="bamVectorLevel"
+                style="width:100%;margin-bottom:4px">
                 <option value="surface">Superfície</option>
                 <option value="1000hPa">1000 hPa</option>
                 <option value="850hPa" selected>850 hPa</option>
                 <option value="500hPa">500 hPa</option>
                 <option value="200hPa">200 hPa</option>
             </select>
+
             <label>Ano / Data / Hora (UTC)</label>
-            <select id="bamVectorYear" style="width:100%;margin-bottom:4px"></select>
-            <select id="bamVectorDate" style="width:100%;margin-bottom:4px"></select>
-            <select id="bamVectorHour" style="width:100%;margin-bottom:4px"></select>
-            <label>Espaçamento (pixels da grade)</label>
-            <select id="bamVectorStride" style="width:100%;margin-bottom:6px">
-                <option value="12">12 — mais setas</option>
+
+            <select id="bamVectorYear"
+                style="width:100%;margin-bottom:4px"></select>
+
+            <select id="bamVectorDate"
+                style="width:100%;margin-bottom:4px"></select>
+
+            <select id="bamVectorHour"
+                style="width:100%;margin-bottom:4px"></select>
+
+            <label>Espaçamento dos vetores</label>
+
+            <select id="bamVectorStride"
+                style="width:100%;margin-bottom:6px">
+                <option value="5">5 — muito denso</option>
+                <option value="10">10 — denso</option>
+                <option value="12">12 — intermediário</option>
                 <option value="20" selected>20 — padrão</option>
-                <option value="30">30 — menos setas</option>
-                <option value="40">40 — poucas setas</option>
+                <option value="30">30 — espaçado</option>
+                <option value="40">40 — pouco denso</option>
             </select>
-            <button id="bamVectorAdd" type="button" style="width:100%">Adicionar / atualizar setas</button>
-            <button id="bamVectorClear" type="button" style="width:100%;margin-top:4px">Remover setas</button>
+
+            <button id="bamVectorAdd"
+                type="button"
+                style="width:100%">
+                Atualizar vetores
+            </button>
+
+            <button id="bamVectorClear"
+                type="button"
+                style="width:100%;margin-top:4px">
+                Remover vetores
+            </button>
+
+            <div style="
+                margin-top:7px;
+                padding-top:5px;
+                border-top:1px solid #ddd;
+                font-size:11px;
+                color:#555">
+                <b>Leitura:</b><br>
+                A ponta indica para onde o vento sopra.<br>
+                O comprimento indica a velocidade.
+            </div>
         `;
+
         L.DomEvent.disableClickPropagation(div);
         L.DomEvent.disableScrollPropagation(div);
+
         return div;
     };
+
     control.addTo(map);
 
-    document.getElementById("bamVectorYear").addEventListener("change", () =>
-        fillBamVectorDates().catch(console.error)
-    );
-    document.getElementById("bamVectorDate").addEventListener("change", () =>
-        fillBamVectorHours().catch(console.error)
-    );
-    document.getElementById("bamVectorLevel").addEventListener("change", () =>
-        fillBamVectorHours().catch(console.error)
-    );
-    document.getElementById("bamVectorAdd").addEventListener("click", () =>
-        addBamWindVectors().catch(error => {
-            console.error(error);
-            alert(error.message || "Não foi possível carregar os vetores BAM.");
-        })
-    );
-    document.getElementById("bamVectorClear").addEventListener("click", () =>
-        bamWindVectorLayer.clearLayers()
-    );
+    document.getElementById("bamVectorYear")
+        .addEventListener("change", () =>
+            fillBamVectorDates().catch(console.error)
+        );
+
+    document.getElementById("bamVectorDate")
+        .addEventListener("change", () =>
+            fillBamVectorHours().catch(console.error)
+        );
+
+    document.getElementById("bamVectorLevel")
+        .addEventListener("change", () =>
+            fillBamVectorHours().catch(console.error)
+        );
+
+    document.getElementById("bamVectorAdd")
+        .addEventListener("click", () =>
+            addBamWindVectors().catch(error => {
+                console.error(error);
+                alert(error.message || "Não foi possível carregar os vetores BAM.");
+            })
+        );
+
+    document.getElementById("bamVectorClear")
+        .addEventListener("click", () =>
+            bamWindVectorLayer.clearLayers()
+        );
 
     fillBamVectorYears().catch(error =>
-        console.error("Não foi possível inicializar os controles dos vetores BAM:", error)
+        console.error(
+            "Não foi possível inicializar os controles dos vetores BAM:",
+            error
+        )
     );
 }
 
 createBamVectorControl();
 
 init();
+
+
+
+
+// // =========================================================
+// // VETORES DE VENTO BAM — camada independente dos GeoTIFFs
+// // API esperada: /api/bam/wind_vectors/<ano>/<data>/<hora>?nivel=...
+// // =========================================================
+
+// const bamWindVectorLayer = L.layerGroup();
+// if (typeof layerControl !== "undefined") {
+//     layerControl.addOverlay(bamWindVectorLayer, "Setas de vento BAM");
+// }
+
+// function windSpeedColor(speed) {
+//     if (speed < 2) return "#2c7bb6";
+//     if (speed < 5) return "#00a6ca";
+//     if (speed < 10) return "#00ccbc";
+//     if (speed < 15) return "#90eb9d";
+//     if (speed < 20) return "#ffff8c";
+//     if (speed < 30) return "#f9d057";
+//     if (speed < 40) return "#f29e2e";
+//     return "#d7191c";
+// }
+
+// async function fillBamVectorYears() {
+//     const yearSelect = document.getElementById("bamVectorYear");
+//     const response = await fetch("/api/anos/BAM_WIND_U", {cache: "no-store"});
+//     if (!response.ok) throw new Error(`Erro ao consultar anos BAM: HTTP ${response.status}`);
+//     const years = await response.json();
+//     yearSelect.innerHTML = "";
+//     years.forEach(year => yearSelect.add(new Option(year, year)));
+//     if (years.length) await fillBamVectorDates();
+// }
+
+// async function fillBamVectorDates() {
+//     const year = document.getElementById("bamVectorYear").value;
+//     const dateSelect = document.getElementById("bamVectorDate");
+//     dateSelect.innerHTML = "";
+//     document.getElementById("bamVectorHour").innerHTML = "";
+//     if (!year) return;
+
+//     const response = await fetch(`/api/datas/BAM_WIND_U/${year}`, {cache: "no-store"});
+//     if (!response.ok) throw new Error(`Erro ao consultar datas BAM: HTTP ${response.status}`);
+//     const dates = await response.json();
+//     dates.forEach(date => dateSelect.add(new Option(formatarData(date), date)));
+//     if (dates.length) await fillBamVectorHours();
+// }
+
+// async function fillBamVectorHours() {
+//     const year = document.getElementById("bamVectorYear").value;
+//     const date = document.getElementById("bamVectorDate").value;
+//     const level = document.getElementById("bamVectorLevel").value;
+//     const hourSelect = document.getElementById("bamVectorHour");
+//     hourSelect.innerHTML = "";
+//     if (!year || !date) return;
+
+//     const url = `/api/horas/BAM_WIND_U/${year}/${date}?nivel=${encodeURIComponent(level)}`;
+//     const response = await fetch(url, {cache: "no-store"});
+//     if (!response.ok) throw new Error(`Erro ao consultar horários BAM: HTTP ${response.status}`);
+//     const hours = await response.json();
+//     hours.forEach(hour => hourSelect.add(new Option(`${hour}:00 UTC`, hour)));
+// }
+
+// async function addBamWindVectors() {
+//     const year = document.getElementById("bamVectorYear").value;
+//     const date = document.getElementById("bamVectorDate").value;
+//     const hour = document.getElementById("bamVectorHour").value;
+//     const level = document.getElementById("bamVectorLevel").value;
+//     const stride = document.getElementById("bamVectorStride").value;
+
+//     if (!year || !date || !hour) {
+//         alert("Selecione ano, data, horário e nível do vento BAM.");
+//         return;
+//     }
+
+//     const url = `/api/bam/wind_vectors/${year}/${date}/${hour}` +
+//         `?nivel=${encodeURIComponent(level)}&stride=${encodeURIComponent(stride)}`;
+
+//     const response = await fetch(url, {cache: "no-store"});
+//     const payload = await response.json();
+//     if (!response.ok) {
+//         throw new Error(payload.erro || `Erro HTTP ${response.status} ao obter vetores BAM.`);
+//     }
+
+//     bamWindVectorLayer.clearLayers();
+
+//     const geojsonLayer = L.geoJSON(payload, {
+//         pointToLayer: (feature, latlng) => {
+//             const p = feature.properties || {};
+//             const bearing = Number(p.bearing_to || 0);
+//             const speed = Number(p.speed || 0);
+//             const color = windSpeedColor(speed);
+
+//             const icon = L.divIcon({
+//                 className: "bam-wind-arrow-icon",
+//                 html: `<div style="
+//                     color:${color};
+//                     font-size:19px;
+//                     line-height:20px;
+//                     font-weight:bold;
+//                     text-shadow:-1px -1px 1px white,1px 1px 1px white;
+//                     transform:rotate(${bearing - 90}deg);
+//                     transform-origin:50% 50%;
+//                 ">➤</div>`,
+//                 iconSize: [20, 20],
+//                 iconAnchor: [10, 10]
+//             });
+
+//             return L.marker(latlng, {icon, keyboard: false, interactive: true});
+//         },
+//         onEachFeature: (feature, layer) => {
+//             const p = feature.properties || {};
+//             layer.bindTooltip(
+//                 `Vento BAM — ${level}<br>` +
+//                 `Velocidade: ${Number(p.speed || 0).toFixed(1)} m/s<br>` +
+//                 `U: ${Number(p.u || 0).toFixed(1)} m/s | ` +
+//                 `V: ${Number(p.v || 0).toFixed(1)} m/s`,
+//                 {direction: "top"}
+//             );
+//         }
+//     });
+
+//     bamWindVectorLayer.addLayer(geojsonLayer);
+//     if (!map.hasLayer(bamWindVectorLayer)) bamWindVectorLayer.addTo(map);
+
+//     console.log("Vetores BAM carregados:", payload.features?.length || 0);
+// }
+
+// function createBamVectorControl() {
+//     const control = L.control({position: "topright"});
+//     control.onAdd = function() {
+//         const div = L.DomUtil.create("div", "leaflet-bar bam-vector-control");
+//         div.style.cssText = "background:white;padding:8px;width:190px;line-height:1.5;font:12px Arial;box-shadow:0 1px 5px #777";
+//         div.innerHTML = `
+//             <div style="font-weight:bold;margin-bottom:5px">Vetores de vento BAM</div>
+//             <label>Nível</label>
+//             <select id="bamVectorLevel" style="width:100%;margin-bottom:4px">
+//                 <option value="surface">Superfície</option>
+//                 <option value="1000hPa">1000 hPa</option>
+//                 <option value="850hPa" selected>850 hPa</option>
+//                 <option value="500hPa">500 hPa</option>
+//                 <option value="200hPa">200 hPa</option>
+//             </select>
+//             <label>Ano / Data / Hora (UTC)</label>
+//             <select id="bamVectorYear" style="width:100%;margin-bottom:4px"></select>
+//             <select id="bamVectorDate" style="width:100%;margin-bottom:4px"></select>
+//             <select id="bamVectorHour" style="width:100%;margin-bottom:4px"></select>
+//             <label>Espaçamento (pixels da grade)</label>
+//             <select id="bamVectorStride" style="width:100%;margin-bottom:6px">
+//                 <option value="12">12 — mais setas</option>
+//                 <option value="20" selected>20 — padrão</option>
+//                 <option value="30">30 — menos setas</option>
+//                 <option value="40">40 — poucas setas</option>
+//             </select>
+//             <button id="bamVectorAdd" type="button" style="width:100%">Adicionar / atualizar setas</button>
+//             <button id="bamVectorClear" type="button" style="width:100%;margin-top:4px">Remover setas</button>
+//         `;
+//         L.DomEvent.disableClickPropagation(div);
+//         L.DomEvent.disableScrollPropagation(div);
+//         return div;
+//     };
+//     control.addTo(map);
+
+//     document.getElementById("bamVectorYear").addEventListener("change", () =>
+//         fillBamVectorDates().catch(console.error)
+//     );
+//     document.getElementById("bamVectorDate").addEventListener("change", () =>
+//         fillBamVectorHours().catch(console.error)
+//     );
+//     document.getElementById("bamVectorLevel").addEventListener("change", () =>
+//         fillBamVectorHours().catch(console.error)
+//     );
+//     document.getElementById("bamVectorAdd").addEventListener("click", () =>
+//         addBamWindVectors().catch(error => {
+//             console.error(error);
+//             alert(error.message || "Não foi possível carregar os vetores BAM.");
+//         })
+//     );
+//     document.getElementById("bamVectorClear").addEventListener("click", () =>
+//         bamWindVectorLayer.clearLayers()
+//     );
+
+//     fillBamVectorYears().catch(error =>
+//         console.error("Não foi possível inicializar os controles dos vetores BAM:", error)
+//     );
+// }
+
+// createBamVectorControl();
+
+// init();
 
