@@ -71,3 +71,160 @@ ogr2ogr -f GeoJSON \
     rios_samerica.geojson \
     "/caminho/real/para/o/arquivo.shp" \
     -t_srs EPSG:4326
+
+
+FRP acrescentado:
+
+Na seleção de produtos, aparecerão duas opções:
+Produto	Resolução	Unidade
+Sentinel-3 FRP MWIR	1 km	MW
+Sentinel-3 FRP SWIR	500 m	MW
+
+O backend reconhece a estrutura física existente:
+
+/data/geotiff/
+└── S3_FRP/
+    └── 2024/
+        ├── 20240822/
+        │   ├── S3_FRP_20240822.csv
+        │   ├── S3_FRP_MWIR_20240822.tif
+        │   └── S3_FRP_SWIR_20240822.tif
+        └── 20240823/
+            ├── S3_FRP_20240823.csv
+            ├── S3_FRP_MWIR_20240823.tif
+            └── S3_FRP_SWIR_20240823.tif
+
+
+
+As novas rotas fazem o seguinte:
+
+    /api/produtos: acrescenta MWIR e SWIR ao catálogo.
+    /api/anos/S3_FRP_MWIR: identifica os anos disponíveis.
+    /api/datas/S3_FRP_MWIR/2024: identifica as datas com GeoTIFF MWIR.
+    /geotiff/S3_FRP_MWIR/2024/20240823: entrega exatamente o arquivo MWIR solicitado.
+
+O mesmo funcionamento vale para SWIR.
+
+Importante: MWIR e SWIR são identificados separadamente. Assim, selecionar MWIR nunca retornará acidentalmente o arquivo SWIR.
+3. Atualização do colormaps.json
+
+Não substitua seu arquivo atual. Acrescente as duas entradas de colormaps_frp_entries.json ao objeto JSON existente.
+
+Os parâmetros iniciais são:
+
+    Unidade: MW.
+    NoData: -9999.
+    Escala inicial: 0 a 200 MW.
+    Paleta: amarelo, laranja e vermelho.
+
+A escala poderá ser ajustada posteriormente conforme a distribuição dos valores FRP encontrados nos seus dados.As novas rotas fazem o seguinte:
+
+    /api/produtos: acrescenta MWIR e SWIR ao catálogo.
+    /api/anos/S3_FRP_MWIR: identifica os anos disponíveis.
+    /api/datas/S3_FRP_MWIR/2024: identifica as datas com GeoTIFF MWIR.
+    /geotiff/S3_FRP_MWIR/2024/20240823: entrega exatamente o arquivo MWIR solicitado.
+
+O mesmo funcionamento vale para SWIR.
+
+Importante: MWIR e SWIR são identificados separadamente. Assim, selecionar MWIR nunca retornará acidentalmente o arquivo SWIR.
+3. Atualização do colormaps.json
+
+Não substitua seu arquivo atual. Acrescente as duas entradas de colormaps_frp_entries.json ao objeto JSON existente.
+
+Os parâmetros iniciais são:
+
+    Unidade: MW.
+    NoData: -9999.
+    Escala inicial: 0 a 200 MW.
+    Paleta: amarelo, laranja e vermelho.
+
+A escala poderá ser ajustada posteriormente conforme a distribuição dos valores FRP encontrados nos seus dados.
+
+O GeoTIFF FRP está sendo localizado e carregado corretamente. As informações também indicam que a extensão geográfica e a resolução estão coerentes:
+
+    Produto: S3_FRP_MWIR
+    Data: 2024-08-23
+    Resolução: 0,01° (aproximadamente 1 km)
+    Nodata: -9999
+    Colormap: carregado corretamente.
+
+
+escala de cores
+
+Seus dados apresentam:
+
+    Mínimo: 0,39 MW
+    Máximo: 1.140,34 MW
+    Vmax atual: 200 MW
+
+Primeiro, vamos usar uma escala mais adequada aos valores observados.
+
+No colormaps.json, localize as entradas S3_FRP_MWIR e S3_FRP_SWIR.
+
+Como teste inicial, altere o vmax para:
+
+"vmin": 0,
+"vmax": 1200
+
+Isso evita que boa parte dos valores fique saturada no limite superior da escala.
+
+A escala deverá representar os valores desta forma:
+FRP (MW)	Cor aproximada
+0–200	Amarelo claro
+200–400	Amarelo/laranja
+400–600	Laranja
+600–800	Vermelho
+800–1000	Vermelho escuro
+1000–1200	Vinho escuro
+
+
+NOVA FORMULAÇÃO PARA CONFIGURAÇÃO NORMALIZAÇÃO LOGARÍTMICA PARA S3_FRP_MWIR e S3_FRP_SWIR
+
+A alteração ficará restrita aos produtos S3_FRP_MWIR e S3_FRP_SWIR. Os demais produtos continuarão utilizando a escala linear atual.
+
+A configuração poderá ficar assim:
+
+"scale": "log",
+"vmin": 0,
+"vmax": 1200
+
+A normalização logarítmica será:
+r=ln(1+v−vmin) / ln(1+vmax−vmin)
+
+O resultado será utilizado na interpolação das cores da paleta.
+
+Uma observação: utilizaremos inicialmente vmax: 1200, considerando que os dados de 23/08/2024 apresentaram valores de até aproximadamente 1140 MW. Isso permitirá representar também os eventos extremos, sem perder a diferenciação dos focos menores.
+
+
+O que esperamos observar
+Intensidade FRP	Representação esperada
+Baixa	Amarelo
+Moderada	Amarelo-alaranjado
+Alta	Laranja e vermelho
+Muito alta	Vermelho escuro
+
+Uma observação importante: a escala logarítmica melhora a diferenciação dos valores menores, mas não altera os valores originais dos GeoTIFFs. Ela modifica somente a representação visual.
+
+Depois desse teste, podemos avançar para uma segunda melhoria: calcular automaticamente os percentis 50, 75, 90, 95 e 99 da distribuição FRP e comparar os resultados com a escala logarítmica. Isso permitirá escolher limites de visualização mais adequados para cada cena, sem perder a possibilidade de comparar os produtos.
+
+Vamos manter a escala linear (normal) para os produtos FRP MWIR e SWIR.
+
+Concordo com a escolha: para a visualização espacial dos focos no CIPC_WEB, a escala linear com a paleta amarela, laranja e vermelha apresentou melhor destaque no mapa.
+
+Minha recomendação é manter a configuração que funcionou:
+
+    vmin: 0
+    vmax: 50 para MWIR, inicialmente.
+    vmax: 1200 para SWIR, conforme sua configuração atual.
+    Paleta de amarelo a vermelho escuro.
+    Células sem ocorrência (FRP <= 0) transparentes.
+    Interpolação manual de cores para os produtos FRP.
+    Demais produtos sem qualquer alteração.
+
+Uma melhoria futura interessante: podemos implementar um seletor de visualização no CIPC_WEB com três opções:
+
+    Linear (atual).
+    Logarítmica.
+    Percentis (P50, P75, P90, P95 e P99).
+
+
