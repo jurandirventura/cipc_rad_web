@@ -227,4 +227,35 @@ Uma melhoria futura interessante: podemos implementar um seletor de visualizaç�
     Logarítmica.
     Percentis (P50, P75, P90, P95 e P99).
 
+A função addLayer() já disponibiliza tudo o que precisamos:
 
+    georaster.values[0]: matriz com os valores FRP.
+    georaster.xmin e georaster.ymax: limites geográficos.
+    georaster.pixelWidth e georaster.pixelHeight: resolução espacial.
+    cmap: paleta de cores utilizada atualmente.
+    produto: identificação MWIR ou SWIR.
+
+Como vamos implementar
+
+Minha sugestão é criar uma nova função chamada createFrpFireLayer().
+
+Ela será responsável por:
+
+    Percorrer os pixels do GeoTIFF.
+    Identificar as células com FRP positivo.
+    Calcular o centro geográfico de cada célula.
+    Calcular a cor da chama utilizando a mesma escala linear da função createRasterLayer().
+    Desenhar os símbolos de fogo em uma camada Canvas do Leaflet.
+
+Assim, evitamos criar milhares de objetos L.marker(), o que poderia deixar o mapa lento.
+
+Resultado esperado
+FRP	Representação
+Baixo	Chama pequena
+Médio	Chama intermediária
+Alto	Chama maior
+Muito alto	Chama maior e vermelha
+
+Minha recomendação: começar com tamanhos entre 3 e 9 pixels. Isso deve reduzir a sobreposição dos símbolos, mantendo os focos mais intensos visualmente destacados.
+
+Uma observação: a proporcionalidade está sendo calculada usando o vmax do colormap. Portanto, se o vmax for 50 MW, valores acima disso terão o tamanho máximo.

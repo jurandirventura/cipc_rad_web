@@ -1424,14 +1424,45 @@ async function addLayer() {
         //     cmap
         // );
 
+        // // FUNÇÃO FUNCIONA PARA PONTOS SEM DESENHAR O FOGO
+        // const layer = createRasterLayer(
+        //     georaster,
+        //     cmap,
+        //     produto
+        // );
 
-        const layer = createRasterLayer(
-            georaster,
-            cmap,
-            produto
-        );
+        // map.addLayer(layer);
 
-        map.addLayer(layer);
+        // FUNÇÃO FUNCIONA PARA DESENHAR OS PONTOS/FOCOS DE FOGO
+
+        let layer;
+
+        if (isFrpProduct(produto)) {
+
+            // Camada de símbolos de fogo
+            layer = createFrpFireLayer(
+                georaster,
+                cmap
+            );
+
+        } else {
+
+            // Demais produtos permanecem inalterados
+            layer = createRasterLayer(
+                georaster,
+                cmap,
+                produto
+            );
+
+        }
+
+        if (!layer) {
+            throw new Error("Não foi possível criar a camada.");
+        }
+
+        // map.addLayer(layer);
+
+
 
 
         // Diagnóstico da camada FRP
@@ -1443,7 +1474,6 @@ async function addLayer() {
                 adicionada: map.hasLayer(layer)
             });
         }
-
 
         layer.nome = nome;
         layer.cmap = cmap;
@@ -1470,6 +1500,315 @@ async function addLayer() {
 }
 
 // ---------------------
+
+// ============================================================
+// CAMADA DE SÍMBOLOS DE FOGO - SENTINEL-3 FRP
+// Desenha uma chama por célula com FRP positivo.
+// Utiliza a mesma escala de cores do GeoTIFF.
+// ============================================================
+
+function createFrpFireLayer(georaster, cmap) {
+
+    const banda = georaster.values[0];
+
+    const vmin = Number(cmap.vmin);
+    const vmax = Number(cmap.vmax);
+
+    const cores = cmap.colors;
+
+    if (
+        !Array.isArray(cores) ||
+        cores.length < 2 ||
+        vmax <= vmin
+    ) {
+        console.error("FRP: configuração de cores inválida.");
+        return null;
+    }
+
+    // --------------------------------------------------------
+    // Converte hexadecimal para RGB
+    // --------------------------------------------------------
+
+    function hexParaRGB(hex) {
+
+        hex = hex.replace("#", "");
+
+        return {
+            r: parseInt(hex.substring(0, 2), 16),
+            g: parseInt(hex.substring(2, 4), 16),
+            b: parseInt(hex.substring(4, 6), 16)
+        };
+    }
+
+    // --------------------------------------------------------
+    // Calcula a cor usando a mesma escala linear do raster
+    // --------------------------------------------------------
+
+    function calcularCor(valor) {
+
+        let ratio = (valor - vmin) / (vmax - vmin);
+
+        ratio = Math.max(0, Math.min(1, ratio));
+
+        const posicao = ratio * (cores.length - 1);
+
+        const indice = Math.min(
+            Math.floor(posicao),
+            cores.length - 2
+        );
+
+        const fracao = posicao - indice;
+
+        const c1 = hexParaRGB(cores[indice]);
+        const c2 = hexParaRGB(cores[indice + 1]);
+
+        const r = Math.round(
+            c1.r + (c2.r - c1.r) * fracao
+        );
+
+        const g = Math.round(
+            c1.g + (c2.g - c1.g) * fracao
+        );
+
+        const b = Math.round(
+            c1.b + (c2.b - c1.b) * fracao
+        );
+
+        return `rgb(${r},${g},${b})`;
+    }
+
+    // --------------------------------------------------------
+    // Monta a lista de focos
+    // --------------------------------------------------------
+
+    const focos = [];
+
+    const altura = banda.length;
+    const largura = banda[0].length;
+
+    const pixelWidth = Math.abs(georaster.pixelWidth);
+    const pixelHeight = Math.abs(georaster.pixelHeight);
+
+    for (let y = 0; y < altura; y++) {
+
+        for (let x = 0; x < largura; x++) {
+
+            const valor = banda[y][x];
+
+            if (
+                !Number.isFinite(valor) ||
+                valor <= 0 ||
+                valor === georaster.noDataValue
+            ) {
+                continue;
+            }
+
+            // Centro geográfico da célula
+            const lon =
+                georaster.xmin +
+                (x + 0.5) * pixelWidth;
+
+            const lat =
+                georaster.ymax -
+                (y + 0.5) * pixelHeight;
+
+            focos.push({
+                lat: lat,
+                lon: lon,
+                valor: valor,
+                cor: calcularCor(valor)
+            });
+        }
+    }
+
+    console.log("FRP - Símbolos de fogo:", {
+        total: focos.length,
+        largura: largura,
+        altura: altura
+    });
+
+    // --------------------------------------------------------
+    // Camada Canvas
+    // --------------------------------------------------------
+
+    const FireCanvasLayer = L.Layer.extend({
+
+        initialize: function(dados) {
+            this._focos = dados;
+        },
+
+        onAdd: function(map) {
+
+            this._map = map;
+
+            this._canvas = L.DomUtil.create(
+                "canvas",
+                "leaflet-frp-fire-canvas"
+            );
+
+            this._canvas.style.position = "absolute";
+            this._canvas.style.pointerEvents = "none";
+
+            map.getPanes().overlayPane.appendChild(
+                this._canvas
+            );
+
+            this._ctx = this._canvas.getContext("2d");
+
+            map.on("move zoom resize", this._redraw, this);
+
+            this._redraw();
+        },
+
+        onRemove: function(map) {
+
+            map.off("move zoom resize", this._redraw, this);
+
+            L.DomUtil.remove(this._canvas);
+
+        },
+
+        _redraw: function() {
+
+            if (!this._map || !this._canvas) {
+                return;
+            }
+
+            const map = this._map;
+
+            const size = map.getSize();
+
+            const canvas = this._canvas;
+
+            const ctx = this._ctx;
+
+            canvas.width = size.x;
+            canvas.height = size.y;
+
+            const topLeft = map.containerPointToLayerPoint([0, 0]);
+
+            L.DomUtil.setPosition(canvas, topLeft);
+
+            ctx.clearRect(0, 0, size.x, size.y);
+
+            // Tamanho dos símbolos
+            // const tamanho = 11;
+
+            // Tamanho proporcional ao FRP
+            const tamanhoMin = 3;
+            const tamanhoMax = 9;            
+
+
+            // SVG simplificado de chama
+            this._focos.forEach(foco => {
+
+                const ponto = map.latLngToContainerPoint([
+                    foco.lat,
+                    foco.lon
+                ]);
+
+                if (
+                    ponto.x < -20 ||
+                    ponto.y < -20 ||
+                    ponto.x > size.x + 20 ||
+                    ponto.y > size.y + 20
+                ) {
+                    return;
+                }
+
+                const x = ponto.x;
+                const y = ponto.y;
+
+                // ctx.save();
+
+                // ctx.translate(x, y);
+
+                // ctx.fillStyle = foco.cor;
+
+
+                // Normalização do FRP
+                let ratio = (foco.valor - vmin) / (vmax - vmin);
+
+                ratio = Math.max(0, Math.min(1, ratio));
+
+                // Tamanho proporcional ao FRP
+                const tamanho = tamanhoMin +
+                    ratio * (tamanhoMax - tamanhoMin);
+
+                ctx.save();
+
+                ctx.translate(x, y);
+
+                ctx.fillStyle = foco.cor;                
+
+
+                ctx.strokeStyle = "#401000";
+
+                ctx.lineWidth = 0.8;
+
+                ctx.beginPath();
+
+                // Desenho da chama
+                ctx.moveTo(0, tamanho);
+
+                ctx.bezierCurveTo(
+                    -tamanho * 0.9,
+                    tamanho * 0.2,
+                    -tamanho * 0.7,
+                    -tamanho * 0.5,
+                    0,
+                    -tamanho
+                );
+
+                ctx.bezierCurveTo(
+                    tamanho * 0.2,
+                    -tamanho * 0.3,
+                    tamanho * 0.9,
+                    -tamanho * 0.1,
+                    tamanho * 0.5,
+                    tamanho * 0.6
+                );
+
+                ctx.bezierCurveTo(
+                    tamanho * 0.3,
+                    tamanho,
+                    -tamanho * 0.3,
+                    tamanho,
+                    0,
+                    tamanho
+                );
+
+                ctx.closePath();
+
+                ctx.fill();
+
+                ctx.stroke();
+
+                ctx.restore();
+
+            });
+        }
+    });
+
+    // return new FireCanvasLayer(focos);
+
+    const fireLayer = new FireCanvasLayer(focos);
+
+    // Compatibilidade com rotinas que consultam getBounds()
+    fireLayer.getBounds = function() {
+        return L.latLngBounds(
+            [georaster.ymin, georaster.xmin],
+            [georaster.ymax, georaster.xmax]
+        );
+    };
+
+    return fireLayer;    
+
+
+
+}
+
+
 
 // ----------------------------------------------------
 // IDENTIFICA PRODUTOS FRP SENTINEL-3
@@ -1764,11 +2103,11 @@ function createRasterLayer(georaster, cmap, produto = "") {
             }
 
 
-            // 16/12 temporário            
-            // TESTE FRP: força todos os pixels positivos a aparecerem em vermelho
-            if (isFrpProduct(produto) && v > 0) {
-                return "#FF0000";
-            }
+            // // 16/12 temporário            
+            // // TESTE FRP: força todos os pixels positivos a aparecerem em vermelho
+            // if (isFrpProduct(produto) && v > 0) {
+            //     return "#FF0000";
+            // }
 
 
             // FRP: células sem ocorrência ficam transparentes
@@ -1864,11 +2203,6 @@ function createRasterLayer(georaster, cmap, produto = "") {
 
             // Demais produtos continuam usando Chroma
             return escalaCores(ratio).hex();            
-
-
-
-
-
         }
 
     });
